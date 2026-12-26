@@ -1,0 +1,11 @@
+# macOS
+.DS_Store
+
+# Scriptable 本地缓存（写在 iCloud 容器里，不进仓库）
+workbench/
+
+# 测试/实网跑完可能留下的本地产物
+node_modules/
+*.log
+.env
+.env.*
