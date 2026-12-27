@@ -263,6 +263,11 @@ function install({ family, text, glm, answers }) {
     Device: wrap('Device', { batteryLevel: () => battery.level, isCharging: () => battery.charging, isUsingDarkAppearance: () => false }),
     Location: wrap('Location', { current: async () => ({ latitude: 31.2, longitude: 121.4 }) }),
     FileManager: wrap('FileManager', {
+      iCloud: () => wrap('FileManager#', {
+        documentsDirectory: () => '/icloud', joinPath: (...p) => p.join('/'), fileExists: () => true,
+        async downloadFileFromiCloud() {},
+        readString: () => JSON.stringify({ updatedAt: Date.now(), five: { used: 25, resetAt: Date.now() + 60000 }, week: { used: 40 } }),
+      }),
       local: () => wrap('FileManager#', {
         documentsDirectory: () => '/docs', joinPath: (...p) => p.join('/'), fileExists: p => files.has(p),
         createDirectory() {}, readString: p => files.get(p), writeString: (p, s) => files.set(p, s), modificationDate: () => new Date(),

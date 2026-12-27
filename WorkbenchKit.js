@@ -1058,7 +1058,7 @@ function renderFestivals(parent, d, T, o = {}) {
 
 /** 小时级天气区块：每列固定宽度并居中。o: { title, count, spacing, colWidth, rain } */
 function renderHourly(parent, d, T, o = {}) {
-  const col = column(parent, { spacing: 4 });
+  const col = column(parent, { spacing: o.compact ? 1 : 4 });
   addText(col, o.title || '未来天气', { font: F.medium(11), color: T.secondary });
   const r = row(col, { spacing: o.spacing == null ? 10 : o.spacing });
   const hours = (d.wx && d.wx.hourly || []).slice(0, o.count || 6);
@@ -1068,7 +1068,7 @@ function renderHourly(parent, d, T, o = {}) {
     return col;
   }
   hours.forEach((h, i) => {
-    const c = column(r, { spacing: 3, vAlign: 'center' });
+    const c = column(r, { spacing: o.compact ? 1 : 3, vAlign: 'center' });
     c.size = new Size(o.colWidth || 34, 0); // 固定宽度（高度自适应），保证各列等距对齐
     addText(c, i === 0 ? '现在' : `${parseInt(h.hour, 10)}时`, { font: F.regular(10), color: i === 0 ? T.text : T.tertiary });
     addSymbol(c, h.symbol, { size: 16, color: tempColor(h.temp, T) });
@@ -1271,7 +1271,7 @@ function quotaRow(parent, label, win, T, o) {
  */
 function renderQuota(parent, d, T, o = {}) {
   const size = o.size || 11;
-  const col = column(parent, { spacing: 3 });
+  const col = column(parent, { spacing: o.compact ? 1 : 3 });
   const q = d.quota;
   const label = o.title ? '' : 'GLM ';
   if (o.title) addText(col, q && q.plan ? `GLM ${q.plan}` : 'GLM 额度', { font: F.medium(size), color: T.text });
@@ -1286,7 +1286,7 @@ function renderQuota(parent, d, T, o = {}) {
     if (!o.title) addText(r, 'GLM', { font: F.medium(size), color: T.text });
     addText(r, q.error === 'format' ? '没有额度数据' : '获取失败', { font: F.regular(size - 1), color: T.tertiary, lineLimit: 1, minScale: 0.8 });
     fillWidth(r);
-    if (q.detail) addText(col, q.detail, { font: F.regular(size - 2), color: T.tertiary, lineLimit: 2, minScale: 0.8 });
+    if (q.detail) addText(col, q.detail, { font: F.regular(size - 2), color: T.tertiary, lineLimit: o.compact ? 1 : 2, minScale: 0.8 });
     return col;
   }
   const barWidth = o.barWidth || (o.wide ? 84 : o.title ? 28 : 36);
@@ -1405,6 +1405,7 @@ function renderDeepseekBalance(parent, d, T, o = {}) {
   const b = d.deepseek;
   const r = row(col, { spacing: 4 });
   addText(r, 'DeepSeek', { font: F.medium(size), color: T.text });
+  if (o.wide) addText(r, `${fmtHM(d.now)} 更新`, { font: F.regular(10), color: T.tertiary });
   if (!b || b.error === 'nokey') {
     addText(r, '未设置 Key', { font: F.regular(size - 1), color: T.tertiary, lineLimit: 1, minScale: 0.8 });
     return fillWidth(r);
@@ -1412,13 +1413,77 @@ function renderDeepseekBalance(parent, d, T, o = {}) {
   if (b.error) {
     addText(r, b.error === 'format' ? '没有余额数据' : '获取失败', { font: F.regular(size - 1), color: T.tertiary, lineLimit: 1, minScale: 0.8 });
     fillWidth(r);
-    if (b.detail) addText(col, b.detail, { font: F.regular(size - 2), color: T.tertiary, lineLimit: 2, minScale: 0.8 });
+    if (b.detail) addText(col, b.detail, { font: F.regular(size - 2), color: T.tertiary, lineLimit: o.compact ? 1 : 2, minScale: 0.8 });
     return col;
   }
   const c = b.total <= 0 ? T.red : b.total < 10 ? T.orange : T.text;
   r.addSpacer();
   addText(r, moneyText(b.total, b.currency), { font: F.semibold(size), color: c, lineLimit: 1 });
   return col;
+}
+
+// ═══════════════════════ 9e. ChatGPT Plus 对话与 Codex 共享额度 ═══════════════════════
+
+function parsePlusQuota(data, now) {
+  if (!data || !Number.isFinite(data.updatedAt)) return null;
+  const age = now.getTime() - data.updatedAt;
+  if (age < -300000 || age >= DAY_MS) return null;
+  const q = { updatedAt: new Date(data.updatedAt), stale: age >= 45 * 60000 };
+  for (const key of ['five', 'week']) {
+    const win = data[key];
+    if (!win || !Number.isFinite(win.used) || win.used < 0 || win.used > 100) continue;
+    const resetAt = win.resetAt == null ? null : new Date(win.resetAt);
+    // 过了重置点就等下一份快照，不能把旧值当成新窗口的用量。
+    if (resetAt && (!Number.isFinite(win.resetAt) || !(resetAt > now))) continue;
+    if (!resetAt && key === 'five' && age >= 5 * 3600000) continue;
+    q[key] = { used: win.used, resetAt };
+  }
+  return q.five || q.week ? q : null;
+}
+
+async function fetchPlusQuota(now) {
+  try {
+    const fm = FileManager.iCloud();
+    const file = fm.joinPath(fm.joinPath(fm.documentsDirectory(), DIR), 'chatgpt-plus.json');
+    if (!fm.fileExists(file)) return null;
+    await fm.downloadFileFromiCloud(file);
+    return parsePlusQuota(JSON.parse(fm.readString(file)), now);
+  } catch (e) { return null; }
+}
+
+function renderPlusQuota(parent, d, T, o = {}) {
+  const q = d.plus;
+  const size = o.wide ? 12 : 11;
+  const r = row(parent, { url: 'https://chatgpt.com/codex/settings/usage' });
+  const title = column(r, { spacing: 1 });
+  const small = { font: F.regular(10), color: T.tertiary, lineLimit: 1, minScale: 0.8 };
+  addText(title, 'ChatGPT Plus · Codex', { font: F.semibold(size), color: T.text, lineLimit: 1, minScale: 0.85 });
+  if (!q) {
+    r.addSpacer();
+    addText(r, '共享额度待同步 · 查看用量 ↗', small);
+    return;
+  }
+  const sync = (sameDay(q.updatedAt, d.now) ? '' : '昨天 ') + fmtHM(q.updatedAt);
+  if (o.wide) {
+    addText(title, `共享额度 · ${sync} ${q.stale ? '缓存' : '同步'}`, { ...small, color: q.stale ? T.orange : T.tertiary });
+  } else {
+    r.addSpacer(4);
+    addText(r, q.stale ? '缓存' : '共享', { ...small, color: q.stale ? T.orange : T.secondary });
+  }
+  for (const [label, win] of [['5小时', q.five], ['每周', q.week]]) {
+    r.addSpacer();
+    const col = column(r, { spacing: 1 });
+    const top = row(col, { spacing: 3 });
+    addText(top, label, { font: F.medium(size), color: T.secondary, lineLimit: 1 });
+    addText(top, win ? `余${Math.round(100 - win.used)}%` : '—', {
+      font: F.semibold(size), color: win ? usageColor(win.used, T) : T.tertiary, lineLimit: 1,
+    });
+    if (o.wide) {
+      const t = win && win.resetAt;
+      const date = t && !sameDay(t, d.now) ? `${t.getMonth() + 1}/${t.getDate()} ` : '';
+      addText(col, t ? `${date}${fmtHM(t)} 重置` : win ? '重置时间未知' : '待同步', small);
+    }
+  }
 }
 
 // ═══════════════════════ 导出 ═══════════════════════
@@ -1435,6 +1500,7 @@ const API = {
   readJSON, writeJSON,
   glmApiKey, setGlmApiKey, parseGlmQuota, fetchGlmQuota, usageColor, resetText, quotaRow, renderQuota,
   deepseekApiKey, setDeepseekApiKey, parseDeepseekBalance, fetchDeepseekBalance, moneyText, renderDeepseekBalance,
+  parsePlusQuota, fetchPlusQuota, renderPlusQuota,
   isDark, theme, setUrl, setPropOrCall, addText, addSymbol, stack, row, column, fillWidth, fillColumn,
   renderBattery, batteryBar, renderFestivals, renderHourly, renderDaily,
 };

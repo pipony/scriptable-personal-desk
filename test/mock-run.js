@@ -6,6 +6,7 @@
  *   LIVE=1          真实请求接口（默认返回内置样例，离线可跑）
  *   ALERT_IDX=1     模拟弹窗选择的按钮序号（ALERT_QUEUE=3,0,0 可依次指定多次弹窗的选择）
  *   GLM=pro|lite|nokey|error|empty   GLM 额度接口的场景（默认 pro；nokey = 没设置 API Key）
+ *   PLUS=missing|stale|reset|bad|real   Plus 同步场景（real 只读本机 iCloud 快照）
  */
 const path = require('path');
 
@@ -159,6 +160,18 @@ globalThis.Request = class {
   get headers() { return this._headers; }
 };
 const files = new Map();
+const plusPath = '/mock/icloud/workbench/chatgpt-plus.json';
+const plusMode = process.env.PLUS;
+const nowMs = Date.now();
+if (plusMode !== 'missing') {
+  const sample = {
+    updatedAt: nowMs - (plusMode === 'stale' ? 3600000 : 60000),
+    five: { used: 25, resetAt: nowMs + (plusMode === 'reset' ? -1 : 7200000) },
+    week: { used: 40, resetAt: nowMs + 4 * 86400000 },
+  };
+  const realPath = path.join(require('os').homedir(), 'Library/Mobile Documents/iCloud~dk~simonbs~Scriptable/Documents/workbench/chatgpt-plus.json');
+  files.set(plusPath, plusMode === 'real' ? require('fs').readFileSync(realPath, 'utf8') : plusMode === 'bad' ? '{' : JSON.stringify(sample));
+}
 globalThis.FileManager = {
   local: () => ({
     documentsDirectory: () => '/mock/docs',
@@ -169,7 +182,10 @@ globalThis.FileManager = {
     writeString: (p, s) => files.set(p, s),
     modificationDate: () => new Date(),
   }),
-  iCloud: () => ({ documentsDirectory: () => '/mock/icloud', joinPath: (...p) => p.join('/'), fileExists: p => files.has(p) }),
+  iCloud: () => ({
+    documentsDirectory: () => '/mock/icloud', joinPath: (...p) => p.join('/'), fileExists: p => files.has(p),
+    async downloadFileFromiCloud() {}, readString: p => files.get(p),
+  }),
 };
 const famArg = { inline: 'accessoryInline', circular: 'accessoryCircular', rect: 'accessoryRectangular' }[family];
 globalThis.config = {

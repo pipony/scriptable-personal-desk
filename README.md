@@ -6,6 +6,7 @@
 - **农历与节日**：农历、干支生肖、节气、节日倒计时
 - **GLM Coding Plan 额度**：5 小时窗口与周窗口的已用百分比、下次重置时间
 - **DeepSeek 余额**：账号可用余额（中/大尺寸）
+- **ChatGPT Plus 共享额度**：对话与 Codex 共用的 5 小时和每周剩余百分比（中/大尺寸），大尺寸另有重置时间
 
 支持小 / 中 / 大 组件与 iOS 16+ 锁屏组件，自动适配深浅色。天气、GLM、DeepSeek 需要网络并各自设置凭证；农历/节气/节日全部本地计算。
 
@@ -26,7 +27,9 @@
 │                            🎁 除夕  42天       │
 │ GLM 5 小时 ▮▮▯▯▯▯▯▯▯ 25%    2 小时 13 分后 · 21:10  中尺寸（329×155）
 │ GLM 本周  ▮▯▯▯▯▯▯▯▯▯ 9%         12月28日 19:27 重置
-│ DeepSeek ¥12.34                             19:27 更新
+│ DeepSeek 19:27 更新                           ¥12.34
+│ ChatGPT Plus · Codex       5小时 余75%     每周 余60%
+│ 共享额度 · 19:20 同步       21:10 重置     12/28 19:27 重置
 └───────────────────────────────────────────────┘
           大尺寸（329×345）
 ```
@@ -36,10 +39,11 @@
 | 文件 | 作用 | 放进 Scriptable？ |
 |---|---|---|
 | `Workbench.js` | 工作台小组件本体（添加小组件时选它） | ✅ |
-| `WorkbenchKit.js` | 共享模块：配置、农历/节气/节日、天气、GLM 额度、DeepSeek 余额、UI 工具。**文件名不能改** | ✅ |
+| `WorkbenchKit.js` | 共享模块：配置、农历/节气/节日、天气、GLM 额度、DeepSeek 余额、Plus 额度、UI 工具。**文件名不能改** | ✅ |
 | `Workbench-BatteryNotify.js` | 低电量 / 充满提醒（配合快捷指令自动化） | ✅ |
 | `WB-Diag.js` | 诊断脚本：弹出环境报告并拷贝到剪贴板，排查问题用，可删 | 可选 |
 | `sync.sh` | Mac 上一条命令把脚本同步到 Scriptable 的 iCloud 容器 | ❌ |
+| `mac/chatgpt-usage.cjs` | 在 Mac 上读取并定时同步 ChatGPT Plus 额度 | ❌ |
 | `test/` | 仅在 Mac 上验证用 | ❌ |
 | `archive/things/` | 已移除的「Things 待办」功能的完整存档 | ❌ |
 
@@ -61,6 +65,7 @@
 - **农历 / 节气 / 节日**：全部本地计算，不联网。农历用内嵌的香港天文台 2020–2041 月表，节气用 Meeus 太阳黄经算法。
 - **GLM 额度**：智谱的用量接口，见下节。
 - **DeepSeek 余额**：DeepSeek 官方余额接口，见下节。
+- **ChatGPT Plus**：在 Mac 上执行一次 `node mac/chatgpt-usage.cjs install`，启用下文的定时同步。
 
 ## 和风天气
 
@@ -139,6 +144,27 @@ Key 同样只存在系统钥匙串里（和 GLM 的 Key 分开存，可以是同
 - 余额缓存 10 分钟；请求失败时，12 小时内的缓存仍会显示。
 - 接口站点由 `CONFIG.deepseekApiBase` 配置，默认 `https://api.deepseek.com`。
 
+## ChatGPT Plus 共享额度
+
+中、大组件的最后一行显示 **ChatGPT Plus · Codex**。以模拟数据为例，显示为「5小时 余75%」「每周 余60%」。大组件同时显示 Mac 的同步时间和两个窗口各自的重置时间。点按该区域可打开[用量页](https://chatgpt.com/codex/settings/usage)。
+
+此配置适用于在「设置 → 使用情况和计费」中显示 ChatGPT 与 Codex 共用额度的 Plus 账号。[共享额度规则](https://help.openai.com/en/articles/20001625)下，普通 Instant 文本对话不消耗这份额度。组件显示的是剩余比例，无法按产品拆分或换算为固定对话条数。
+
+### 在 Mac 上设置
+
+Mac 和 iPhone 需使用同一个 iCloud 账号。Mac 需要 Node.js、npm 和已用 ChatGPT 登录的 Codex。进入项目目录后运行：
+
+```sh
+node mac/chatgpt-usage.cjs install
+```
+
+脚本将官方 Codex CLI 单独安装在 `~/Library/Application Support/Workbench`，通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 的 `account/rateLimits/read` 查询额度。若还未登录，可执行 `"$HOME/Library/Application Support/Workbench/node_modules/.bin/codex" login` 后重新安装同步任务。手机端无需 API Key。Scriptable 的 iCloud 容器中，`workbench/chatgpt-plus.json` 只保存用量百分比、重置时间和同步时间。
+
+- 登录 Mac 后，用户级 LaunchAgent `local.workbench.chatgpt` 每 15 分钟更新一次。Mac 休眠或离线会延迟同步。iOS 决定桌面组件实际刷新时间，脚本默认请求约 30 分钟后刷新。
+- 同步超过 45 分钟会标记「缓存」，已到重置时间的窗口显示「—」。超过 24 小时、文件缺失或无法读取时显示「待同步」。
+- 立即同步并查看结果可运行 `node mac/chatgpt-usage.cjs`。修改 Mac 脚本后，重新运行带 `install` 的命令更新定时任务。
+- 停用定时任务可运行 `node mac/chatgpt-usage.cjs uninstall`，会保留本地 CLI 和最后一份快照。
+
 ## 充电提醒
 
 `Workbench-BatteryNotify.js` 只在状态**跨越阈值**时提醒一次（规则在 `WorkbenchKit.js` 的 `CONFIG`）：未充电且 ≤ 20% → 「该充电了」；充电到 ≥ 80% → 「可以拔掉充电器了」。
@@ -175,6 +201,7 @@ Key 同样只存在系统钥匙串里（和 GLM 的 Key 分开存，可以是同
 ## 在 Mac 上改代码后的验证流程
 
 - `node test/kit.test.js /path/to/hko` —— 农历/节气/节日（香港天文台对照表的下载方式见文件头注释）、GLM 额度解析
+- `node --test test/plus.test.js` —— 检查 Plus 额度同步字段、过期处理和各尺寸渲染。用 `PLUS=real node test/mock-run.js Workbench large` 可读取本机真实额度快照，其余数据仍使用样例。
 - `node test/api-audit.js` —— **API 审计**：抓取官方文档，把脚本对 Scriptable API 的每一次调用与文档比对（属性/方法/存在性），全尺寸跑一遍
 - `node test/mock-run.js Workbench large` —— 模拟环境跑通并打印组件结构；加 `LIVE=1` 用真实数据，`GLM=pro|lite|nokey|error` 切换额度场景，`DS=nokey|error|empty`、`DS_AMOUNT=3.5` 切换 DeepSeek 余额场景
 - `QWEATHER_HOST=xxx.qweatherapi.com QWEATHER_KEY=xxxx node test/live-weather.js 上海` —— 实网测和风天气链路

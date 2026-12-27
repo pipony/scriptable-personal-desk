@@ -2,7 +2,7 @@
 /*
  * Workbench.js —— 个人工作台小组件
  * ------------------------------------------------------------------
- * 一屏汇集：天气（当前 / 小时 / 三天）· 农历与节日 · GLM Coding Plan 额度 · DeepSeek 余额
+ * 一屏汇集：天气（当前 / 小时 / 三天）· 农历与节日 · GLM Coding Plan 额度 · DeepSeek 余额 · ChatGPT Plus
  * 自动适配 小 / 中 / 大 组件，以及 iOS 16+ 锁屏组件。
  *
  * 小组件参数（添加小组件时在「参数」里填写，可留空）：
@@ -93,13 +93,16 @@ function widgetFamily() {
 
 async function gather(fam, param) {
   const now = new Date();
-  const [wx, quota, deepseek] = await Promise.all([kit.fetchWeather(param.city), kit.fetchGlmQuota(), kit.fetchDeepseekBalance()]);
+  const [wx, quota, deepseek, plus] = await Promise.all([
+    kit.fetchWeather(param.city), kit.fetchGlmQuota(), kit.fetchDeepseekBalance(),
+    fam === 'medium' || fam === 'large' ? kit.fetchPlusQuota(now) : null,
+  ]);
   const todayTerm = kit.todayTerm(now);
   const nextTerm = kit.nextTerm(now);
   // 昨天的高低温随天气一起返回（每日预报接口的 past_days），不用另外请求
   const yesterday = (wx && wx.yesterday) || null;
   return {
-    fam, now, wx, quota, deepseek, yesterday,
+    fam, now, wx, quota, deepseek, plus, yesterday,
     events: kit.upcomingEvents(now, 5, ['lunar', 'solar']),
     term: todayTerm
       ? { name: todayTerm.name, days: 0, isToday: true }
@@ -215,14 +218,14 @@ function buildSmall(w, d, T) {
 
 /** 中尺寸：左列 日期 + 今日天气；右列 GLM 额度 / DeepSeek 余额 + 节日 */
 function buildMedium(w, d, T) {
-  w.setPadding(12, 15, 12, 15);
+  w.setPadding(8, 15, 8, 15);
   // 两列高度不同，必须顶对齐（横向 stack 默认垂直居中，会把矮的一列挤到中间）
   const root = kit.row(w, { spacing: 0, vAlign: 'top' });
 
   const left = kit.column(root, { spacing: 0 });
   // 日期行末尾放弹性占位：让左列吃掉右列以外的全部宽度（否则整块内容会缩在中间）
   kit.fillWidth(dateHead(left, d, T, { size: 15, sub: 11 }));
-  left.addSpacer(8);
+  left.addSpacer(4);
   if (kit.hasWeather(d.wx)) {
     const wn = d.wx.now;
     const c = kit.tempColor(wn.temp, T);
@@ -233,7 +236,7 @@ function buildMedium(w, d, T) {
     const hi = d.wx.daily[0];
     const range = hi ? `${hi.lo}° ~ ${hi.hi}°` : wn.condition;
     kit.addText(col, d.wx.place ? `${d.wx.place} · ${range}` : range, { font: F.regular(12), color: T.secondary, lineLimit: 1, minScale: 0.85 });
-    left.addSpacer(6);
+    left.addSpacer(3);
     kit.addText(left, conditionLine(d), { font: F.regular(11), color: T.secondary, lineLimit: 1, minScale: 0.85 });
     const tm = tomorrowLine(d);
     if (tm) kit.addText(left, tm, { font: F.regular(11), color: T.secondary, lineLimit: 1, minScale: 0.85 });
@@ -244,15 +247,16 @@ function buildMedium(w, d, T) {
   }
 
   root.addSpacer(8);
-  const right = kit.column(root, { spacing: 3 });
+  const right = kit.column(root, { spacing: 1 });
   right.size = new Size(108, 0); // 固定宽度（高度 0 = 自适应）。里面的行有弹性占位，不固定宽度会把右列撑开
-  kit.renderQuota(right, d, T, { size: 11, title: true });
-  kit.renderDeepseekBalance(right, d, T, { size: 11 });
+  kit.renderQuota(right, d, T, { size: 11, title: true, compact: true });
+  kit.renderDeepseekBalance(right, d, T, { size: 11, compact: true });
   right.addSpacer();
   kit.renderFestivals(right, d, T, { size: 11, count: 2, title: null, showTerm: true });
+  kit.renderPlusQuota(w, d, T);
 }
 
-/** 大尺寸：头部 / 小时天气 / 三天预报 + 节日 / GLM 额度 + DeepSeek 余额 / 更新时间 */
+/** 大尺寸：头部 / 小时天气 / 三天预报 + 节日 / GLM + DeepSeek / ChatGPT Plus */
 function buildLarge(w, d, T) {
   w.setPadding(14, 16, 12, 16);
 
@@ -278,11 +282,11 @@ function buildLarge(w, d, T) {
   weatherMain(head, d, T);
 
   // 2. 小时天气（6 列 × 38 + 5 个间隔 × 10 = 278，可用宽度约 297）
-  w.addSpacer(12);
-  kit.renderHourly(w, d, T, { count: 6, spacing: 10, colWidth: 38, rain: true });
+  w.addSpacer(5);
+  kit.renderHourly(w, d, T, { count: 6, spacing: 10, colWidth: 38, rain: true, compact: true });
 
   // 3. 三天预报 | 节日倒计时
-  w.addSpacer(12);
+  w.addSpacer(5);
   const bottom = kit.row(w, { spacing: 0, vAlign: 'top' });
   kit.renderDaily(bottom, d, T, { count: 3, size: 12 });
   bottom.addSpacer(12);
@@ -291,14 +295,12 @@ function buildLarge(w, d, T) {
   kit.renderFestivals(fr, d, T, { size: 12, count: 4, title: '节日倒计时', showTerm: false });
 
   // 4. GLM 额度：两行，重置时间靠右；下面一行 DeepSeek 余额
-  w.addSpacer(12);
-  kit.renderQuota(w, d, T, { size: 12, wide: true });
-  kit.renderDeepseekBalance(w, d, T, { size: 12, wide: true });
+  w.addSpacer(5);
+  kit.renderQuota(w, d, T, { size: 12, wide: true, compact: true });
+  kit.renderDeepseekBalance(w, d, T, { size: 12, wide: true, compact: true });
 
-  // 5. 页脚：更新时间
-  w.addSpacer();
-  const foot = kit.row(w, { spacing: 6 });
-  kit.addText(foot, `${kit.pad2(d.now.getHours())}:${kit.pad2(d.now.getMinutes())} 更新`, { font: F.regular(10), color: T.tertiary });
+  // 5. Plus 紧接在 DeepSeek 下方，避免弹性间距把两行分开
+  kit.renderPlusQuota(w, d, T, { wide: true });
 }
 
 /** 头部右侧的当前天气：图标 + 温度 + 高低温 */
