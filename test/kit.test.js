@@ -127,7 +127,7 @@ check('tempColor 冷=蓝 / 热=橙 / 中=正文', [kit.tempColor(2, { blue: 'B',
 check('hasWeather(null)', kit.hasWeather(null), false);
 check('hasWeather({error})', kit.hasWeather({ error: 'network' }), false);
 check('weatherHint(network)', kit.weatherHint({ error: 'network' }), '联网失败，请检查网络权限');
-check('默认城市已写死', kit.CONFIG.city, '福州');
+check('默认城市已写死', kit.CONFIG.city, '台江区');
 check('weatherHint(可用)', kit.weatherHint({ now: { temp: 1 } }), null);
 check('weatherHint(没配 Key)', kit.weatherHint({ error: 'config' }), '还没设置和风天气 Key');
 // 和风天气现象代码 → 图标
@@ -220,11 +220,17 @@ console.log('[今天 vs 昨天]');
   globalThis.FileManager = { local: () => ({ documentsDirectory: () => '/docs', joinPath: (...p) => p.join('/'), fileExists: p => files.has(p),
     createDirectory() {}, readString: p => files.get(p), writeString: (p, t) => files.set(p, t), modificationDate: () => new Date() }) };
   const today = new Date(2026, 11, 26, 9);
-  kit.recordDayHi(11.4, today);
-  kit.recordDayHi(9.6, new Date(2026, 11, 25, 9));
-  check('记下今天的最高温', files.get('/docs/workbench/day-hi.json'), '{"2026-12-25":10,"2026-12-26":11}');
+  kit.recordDayHi(11.4, today, 4.2);
+  kit.recordDayHi(9.6, new Date(2026, 11, 25, 9), 3.1);
+  check('记下今天的高低温', files.get('/docs/workbench/day-hi.json'), '{"2026-12-25":{"hi":10,"lo":3},"2026-12-26":{"hi":11,"lo":4}}');
   check('读回昨天最高温', kit.savedYesterdayHi(today), 10);
+  check('读回昨天最低温', kit.savedYesterdayLo(today), 3);
   check('没有昨天记录 → null', kit.savedYesterdayHi(new Date(2026, 11, 24, 9)), null);
+  // 高低温一起比
+  check('两者都比', JSON.stringify(kit.bothVsYesterday({ hi: 11, lo: 4 }, { hi: 10, lo: 3 })), '{"hi":{"diff":1,"text":"最高温 +1°"},"lo":{"diff":1,"text":"最低温 +1°"},"text":"最高温 +1° · 最低温 +1°"}');
+  check('最更高最更低', kit.bothVsYesterday({ hi: 12, lo: 2 }, { hi: 10, lo: 3 }).text, '最高温 +2° · 最低温 -1°');
+  check('只有最高温', kit.bothVsYesterday({ hi: 12 }, { hi: 10, lo: null }).text, '最高温 +2°');
+  check('两边都没有', kit.bothVsYesterday({ hi: null, lo: null }, { hi: null, lo: null }), null);
   globalThis.FileManager = oldFm;
 }
 

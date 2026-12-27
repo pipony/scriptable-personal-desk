@@ -144,16 +144,16 @@ function tomorrowLine(d) {
   return t ? `明天 ${t.lo}°~${t.hi}° ${t.condition}` : '';
 }
 
-/** 「比昨天热 3° / 比昨天冷 2°」；没有对比数据、或旧版 WorkbenchKit 里没有这个函数时返回空串 */
+/** 「最高温 +3° · 最低温 -2°」；没有对比数据、或旧版 WorkbenchKit 里没有这个函数时返回空串 */
 function vsYesterdayLine(d) {
   try {
     if (!kit.hasWeather(d.wx) || !d.wx.daily || !d.wx.daily[0]) return '';
-    if (typeof kit.todayVsYesterday !== 'function') return '';
-    const cmp = kit.todayVsYesterday(d.wx.daily[0].hi, d.yesterday);
+    if (typeof kit.bothVsYesterday !== 'function') return '';
+    const cmp = kit.bothVsYesterday(d.wx.daily[0], d.yesterday);
     const line = cmp ? cmp.text : '';
     // DEBUG（临时）：在页脚显示算对比用到的数据，确认后删掉
     if (!line) {
-      const dbg = `今${d.wx.daily[0].hi}° 昨${d.yesterday ? d.yesterday.hi : '无'}`;
+      const dbg = `今${d.wx.daily[0].hi}/${d.wx.daily[0].lo}° 昨${d.yesterday ? (d.yesterday.hi != null ? d.yesterday.hi : '无') + '/' + (d.yesterday.lo != null ? d.yesterday.lo : '无') : '无'}`;
       return dbg;
     }
     return line;
@@ -267,8 +267,9 @@ function buildLarge(w, d, T) {
   kit.addText(mid, d.lunar, { font: F.medium(13), color: T.text });
   if (kit.hasWeather(d.wx)) {
     const place = d.wx.place ? `${d.wx.place} · ` : '';
+    kit.addText(mid, `${place}${conditionLine(d)}`, { font: F.regular(11), color: T.secondary, lineLimit: 1, minScale: 0.8 });
     const cmp = vsYesterdayLine(d);
-    kit.addText(mid, `${place}${conditionLine(d)}${cmp ? ' · ' + cmp : ''}`, { font: F.regular(11), color: T.secondary, lineLimit: 1, minScale: 0.8 });
+    if (cmp) kit.addText(mid, cmp, { font: F.medium(11), color: T.accent, lineLimit: 1, minScale: 0.8 });
   } else {
     kit.addText(mid, `天气不可用 · ${kit.weatherHint(d.wx)}`, { font: F.regular(11), color: T.tertiary, lineLimit: 1, minScale: 0.8 });
   }

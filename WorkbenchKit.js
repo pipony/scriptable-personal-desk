@@ -17,9 +17,16 @@
 // ═══════════════════════ 1. 配置（按需修改） ═══════════════════════
 
 const CONFIG = {
-  // 天气城市名，已写死。要换城市改这里；留空 = 设备定位 → IP 定位。
+  // 天气城市，已写死。要换城市改这里；留空 = 设备定位 → IP 定位。
   // （在小组件的参数里填城市名可以临时覆盖这里的设置）
-  city: '福州',
+  city: '台江区',
+
+  // 内置坐标：和风的城市搜索对某些区级地名查不到（返回 400「查无此地」），
+  // 遇到这些名字直接用这里预置的经纬度，不联网、不报错，地名也稳定。
+  // 格式：{ 城市名: { latitude, longitude, name } }，name 用于组件上显示。
+  fixedPlaces: {
+    '台江区': { latitude: 26.058616, longitude: 119.310156, name: '台江区' },
+  },
 
   // 电量阈值（0~1）
   lowBattery: 0.2,    // 低于此值视为“该充电了”
@@ -461,6 +468,11 @@ const GEOCODE_CACHE_FILE = 'geocode-cache.json';
 const GEOCODE_TTL_SEC = 30 * 86400;
 async function geocodeCity(name) {
   const key = String(name || '').trim();
+  // 内置坐标优先：不联网、地名稳定（和风对某些区级地名查无此地）
+  const fixed = CONFIG.fixedPlaces && CONFIG.fixedPlaces[key];
+  if (fixed && Number.isFinite(fixed.latitude) && Number.isFinite(fixed.longitude)) {
+    return { latitude: fixed.latitude, longitude: fixed.longitude, name: fixed.name || key };
+  }
   const cached = readJSON(GEOCODE_CACHE_FILE);
   const hit = cached && cached[key.toLowerCase()];
   const usable = hit && typeof hit.latitude === 'number' ? hit : null;
@@ -583,30 +595,45 @@ function isYesterdayTs(ts, now) {
 }
 
 /**
- * 本地记录每天的最高温：每次成功取到天气时把「今天」的 daily[0].hi 存下来，
+ * 本地记录每天的高低温：每次成功取到天气时把「今天」的 daily[0] 的 hi/lo 存下来，
  * 第二天就能和昨天比。和风的历史数据接口对新用户已停用，所以靠这个累积。
- * 存 { 'YYYY-MM-DD': 最高温, ... }，只保留最近 7 天。
+ * 存 { 'YYYY-MM-DD': { hi, lo }, ... }，只保留最近 7 天。
+ * 兼容旧版纯数字（只存了最高温）的记录：数字视为 { hi: 数字, lo: null }。
  */
 const DAY_HI_FILE = 'day-hi.json';
-function recordDayHi(hi, now) {
+function recordDayHi(hi, now, lo) {
   if (!Number.isFinite(hi)) return;
   const d = now || new Date();
   const ymd = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   const all = readJSON(DAY_HI_FILE) || {};
-  if (all[ymd] === Math.round(hi)) return;
-  all[ymd] = Math.round(hi);
+  const prev = all[ymd];
+  const next = { hi: Math.round(hi), lo: Number.isFinite(lo) ? Math.round(lo) : (prev && prev.lo) };
+  if (prev && prev.hi === next.hi && prev.lo === next.lo) return;
+  all[ymd] = next;
   const keep = Object.keys(all).sort().slice(-7);
   const out = {};
   keep.forEach(k => { out[k] = all[k]; });
   writeJSON(DAY_HI_FILE, out);
 }
-/** 读回「昨天」记录的最高温（没有则 null） */
-function savedYesterdayHi(now) {
+function savedDay(now) {
   const all = readJSON(DAY_HI_FILE) || {};
   const y = new Date(now || Date.now());
   y.setDate(y.getDate() - 1);
   const v = all[`${y.getFullYear()}-${pad2(y.getMonth() + 1)}-${pad2(y.getDate())}`];
-  return Number.isFinite(v) ? v : null;
+  if (v == null) return null;
+  // 兼容旧记录：纯数字只代表最高温
+  if (typeof v === 'number') return { hi: v, lo: null };
+  return { hi: Number.isFinite(v.hi) ? v.hi : null, lo: Number.isFinite(v.lo) ? v.lo : null };
+}
+/** 读回「昨天」记录的最高温（没有则 null） */
+function savedYesterdayHi(now) {
+  const s = savedDay(now);
+  return s ? s.hi : null;
+}
+/** 读回「昨天」记录的最低温（没有则 null） */
+function savedYesterdayLo(now) {
+  const s = savedDay(now);
+  return s ? s.lo : null;
 }
 
 function yesterdayFromDaily(days, now) {
@@ -627,9 +654,38 @@ function yesterdayFromDaily(days, now) {
 }
 
 /**
- * 今天比昨天高/低几度（按最高温比）。返回 { diff, text }；没有对比数据时返回 null。
+ * 单条对比：今天某温度 vs 昨天同类温度的差值。
+ * diff > 0 = 今天更高；diff < 0 = 今天更低；0 = 相同。
+ */
+function oneVsYesterday(todayV, yesterdayV) {
+  if (!Number.isFinite(todayV) || !Number.isFinite(yesterdayV)) return null;
+  return Math.round(todayV) - Math.round(yesterdayV);
+}
+/** 高/低分别拼成「最高温 +3° / 最低温 -2°」的短文本（单项）；差值为 0 时用 +0° */
+function diffText(tag, diff) {
+  if (diff == null) return null;
+  return `${tag} ${diff >= 0 ? '+' : ''}${diff}°`;
+}
+/**
+ * 今天比昨天高/低几度（最高温、最低温分别比）。返回 { hi, lo, text }；
+ * hi/lo 各自为 { diff, text } 或 null（没有该侧数据时）。两侧都没有数据时返回 null。
+ * y：{ hi, lo }（昨天的最高/最低温）；today：今天的 { hi, lo }。
+ */
+function bothVsYesterday(today, y) {
+  if (!today || !y) return null;
+  const hiDiff = oneVsYesterday(today.hi, y.hi);
+  const loDiff = oneVsYesterday(today.lo, y.lo);
+  const hi = hiDiff == null ? null : { diff: hiDiff, text: diffText('最高温', hiDiff) };
+  const lo = loDiff == null ? null : { diff: loDiff, text: diffText('最低温', loDiff) };
+  if (!hi && !lo) return null;
+  const parts = [];
+  if (hi) parts.push(hi.text);
+  if (lo) parts.push(lo.text);
+  return { hi, lo, text: parts.join(' · ') };
+}
+/**
+ * 兼容旧调用：按最高温比。返回 { diff, text }；没有对比数据时返回 null。
  * diff > 0 = 今天更热；diff < 0 = 今天更冷；0 = 差不多。
- * y：{ hi, lo }（昨天的最高/最低温）；todayHi：今天的最高温。
  */
 function todayVsYesterday(todayHi, y) {
   if (!Number.isFinite(todayHi) || !y || !Number.isFinite(y.hi)) return null;
@@ -752,16 +808,20 @@ async function fetchWeather(city) {
         condition: cond.text || '',
       });
     }
-    // 昨天的最高温：① 每日预报里带了昨天那条 → ② 本地昨天留下的记录
+    // 昨天的高低温：① 每日预报里带了昨天那条 → ② 本地昨天留下的记录
     // 取「较低」的那条，避免把今天的预报值当成昨天的实况
-    let yHi = null;
+    let yHi = null, yLo = null;
     const yFromDaily = yesterdayFromDaily(dayList);
-    if (yFromDaily) yHi = yFromDaily.hi;
-    const ySaved = savedYesterdayHi();
-    if (ySaved != null && (yHi == null || ySaved < yHi)) yHi = ySaved;
-    const yesterday = yHi == null ? null : { hi: yHi, lo: yFromDaily ? yFromDaily.lo : null };
-    // 记下今天的最高温，供明天对比用
-    if (daily.length) recordDayHi(daily[0].hi);
+    if (yFromDaily) { yHi = yFromDaily.hi; yLo = yFromDaily.lo; }
+    const ySaved = savedDay();
+    if (ySaved && yHi == null) { yHi = ySaved.hi; yLo = ySaved.lo; }
+    if (ySaved) {
+      if (ySaved.hi != null && (yHi == null || ySaved.hi < yHi)) yHi = ySaved.hi;
+      if (ySaved.lo != null && (yLo == null || ySaved.lo < yLo)) yLo = ySaved.lo;
+    }
+    const yesterday = (yHi == null && yLo == null) ? null : { hi: yHi, lo: yLo };
+    // 记下今天的高低温，供明天对比用
+    if (daily.length) recordDayHi(daily[0].hi, null, daily[0].lo);
     const result = { now, hourly, daily, yesterday, place: coords.name || '', byIP };
     writeJSON(WX_CACHE_FILE, { key: cacheKey, at: Date.now(), data: result });
     return result;
@@ -1369,7 +1429,7 @@ const API = {
   lunarOf, lunarDayName, lunarText, lunarFullText,
   solarTerms,
   eventsOfYear, upcomingEvents, todayTerm, nextTerm,
-  geocodeCity, geocodeCityLive, ipLocation, fetchWeather, yesterdayFromDaily, recordDayHi, savedYesterdayHi, todayVsYesterday, hasWeather, weatherHint, tempColor,
+  geocodeCity, geocodeCityLive, ipLocation, fetchWeather, yesterdayFromDaily, recordDayHi, savedDay, savedYesterdayHi, savedYesterdayLo, bothVsYesterday, todayVsYesterday, hasWeather, weatherHint, tempColor,
   qweatherCreds, setQweatherCreds, qwxSymbol,
   batteryStatus,
   readJSON, writeJSON,
