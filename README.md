@@ -161,7 +161,7 @@ node mac/chatgpt-usage.cjs install
 脚本将官方 Codex CLI 单独安装在 `~/Library/Application Support/Workbench`，通过 [Codex App Server](https://developers.openai.com/codex/app-server/) 的 `account/rateLimits/read` 查询额度。若还未登录，可执行 `"$HOME/Library/Application Support/Workbench/node_modules/.bin/codex" login` 后重新安装同步任务。手机端无需 API Key。Scriptable 的 iCloud 容器中，`workbench/chatgpt-plus.json` 只保存用量百分比、重置时间和同步时间。
 
 - 登录 Mac 后，用户级 LaunchAgent `local.workbench.chatgpt` 每 15 分钟更新一次。Mac 休眠或离线会延迟同步。iOS 决定桌面组件实际刷新时间，脚本默认请求约 30 分钟后刷新。
-- 同步超过 45 分钟会标记「缓存」，已到重置时间的窗口显示「—」。超过 24 小时、文件缺失或无法读取时显示「待同步」。
+- iPhone 会保存最近一次有效的额度快照。iCloud 暂时不可读、下载等待超过 3 秒、云端版本较旧或数据已超过 45 分钟时，组件会标记「缓存」，并请求约 15 分钟后再刷新。已到重置时间的窗口显示「—」，超过 24 小时不再使用旧数据。没有可用快照时会显示具体原因。
 - 立即同步并查看结果可运行 `node mac/chatgpt-usage.cjs`。修改 Mac 脚本后，重新运行带 `install` 的命令更新定时任务。
 - 停用定时任务可运行 `node mac/chatgpt-usage.cjs uninstall`，会保留本地 CLI 和最后一份快照。
 

@@ -515,7 +515,9 @@ async function main() {
   }
   // 小尺寸与锁屏组件只有一个点按目标：打开日历
   if (fam !== 'medium' && fam !== 'large') w.url = CALENDAR_URL;
-  w.refreshAfterDate = new Date(Date.now() + (fam === 'inline' || fam === 'circular' || fam === 'rect' ? 60 : 30) * 60000);
+  let refreshMinutes = fam === 'inline' || fam === 'circular' || fam === 'rect' ? 60 : 30;
+  if (d.plus && (d.plus.error || d.plus.stale)) refreshMinutes = 15;
+  w.refreshAfterDate = new Date(Date.now() + refreshMinutes * 60000);
   Script.setWidget(w);
 
   // 应用内运行：直接弹出真实尺寸的预览（presentXxx 返回的 Promise 在预览关闭后结束）

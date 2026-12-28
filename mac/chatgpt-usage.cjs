@@ -55,16 +55,27 @@ function readLimits() {
   });
 }
 
+// 保留 iCloud 文件标识，不反复删除再创建。较短的 JSON 用空格覆盖旧尾部，
+// 这样一次写入即可完成更新，也不会在截断文件时出现短暂的空文件。
+function writeSnapshot(target, data) {
+  const fd = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
+  try {
+    const previousSize = fs.fstatSync(fd).size;
+    const bytes = Buffer.from(JSON.stringify(data));
+    const output = Buffer.alloc(Math.max(bytes.length, Math.min(previousSize, 4096)), 32);
+    bytes.copy(output);
+    fs.writeFileSync(fd, output);
+    if (previousSize > output.length) fs.ftruncateSync(fd, output.length);
+  } finally { fs.closeSync(fd); }
+}
+
 async function sync() {
   if (!fs.existsSync(documents)) throw Error('未找到 Scriptable iCloud 容器');
   if (!fs.existsSync(cli)) throw Error('请先运行 node mac/chatgpt-usage.cjs install');
   const data = snapshot(await readLimits());
   const dir = path.join(documents, 'workbench');
   fs.mkdirSync(dir, { recursive: true });
-  const target = path.join(dir, 'chatgpt-plus.json');
-  const temp = path.join(dir, '.chatgpt-plus-' + process.pid + '.tmp');
-  fs.writeFileSync(temp, JSON.stringify(data), { mode: 0o600 });
-  fs.renameSync(temp, target);
+  writeSnapshot(path.join(dir, 'chatgpt-plus.json'), data);
   console.log('已同步 ChatGPT Plus 额度', new Date(data.updatedAt).toLocaleString());
 }
 
@@ -104,5 +115,5 @@ async function main(cmd) {
   console.log('已启用，每 15 分钟同步一次');
 }
 
-module.exports = { snapshot };
+module.exports = { snapshot, writeSnapshot };
 if (require.main === module) main(process.argv[2]).catch(err => { console.error(err.message); process.exitCode = 1; });

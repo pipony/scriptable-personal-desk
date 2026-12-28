@@ -1441,14 +1441,46 @@ function parsePlusQuota(data, now) {
   return q.five || q.week ? q : null;
 }
 
+const PLUS_CACHE_FILE = 'chatgpt-plus-cache.json';
+
+// 小组件运行时间有限，iCloud 一直不返回时也要让其他内容正常渲染。
+async function downloadPlusFile(fm, file) {
+  let timer;
+  try {
+    const timeout = new Promise(resolve => {
+      timer = Timer.schedule(3000, false, () => resolve(false));
+    });
+    return await Promise.race([fm.downloadFileFromiCloud(file).then(() => true), timeout]);
+  } catch (e) { return false; }
+  finally { if (timer) timer.invalidate(); }
+}
+
 async function fetchPlusQuota(now) {
+  const cached = parsePlusQuota(readJSON(PLUS_CACHE_FILE), now);
+  // 本机缓存仍按 Mac 采集时间和各自的重置点校验，回退时不延长有效期。
+  const fallback = error => cached ? { ...cached, stale: true, error } : { error };
   try {
     const fm = FileManager.iCloud();
     const file = fm.joinPath(fm.joinPath(fm.documentsDirectory(), DIR), 'chatgpt-plus.json');
-    if (!fm.fileExists(file)) return null;
-    await fm.downloadFileFromiCloud(file);
-    return parsePlusQuota(JSON.parse(fm.readString(file)), now);
-  } catch (e) { return null; }
+    // 文件尚未在本机出现时也尝试下载。下载报错后仍可能有可读的本地副本。
+    const downloadFailed = !(await downloadPlusFile(fm, file));
+    if (!fm.fileExists(file)) return fallback('iCloud 未见文件');
+    let raw;
+    try { raw = fm.readString(file); }
+    catch (e) { return fallback(downloadFailed ? 'iCloud 下载失败' : '文件读取失败'); }
+    if (!raw) return fallback(downloadFailed ? 'iCloud 下载失败' : '文件为空');
+    let data;
+    try { data = JSON.parse(raw); }
+    catch (e) { return fallback('文件格式异常'); }
+    if (!data || !Number.isFinite(data.updatedAt)) return fallback('缺少同步时间');
+    if (data.updatedAt > now.getTime() + 300000) return fallback('设备时间不一致');
+    const q = parsePlusQuota(data, now);
+    if (!q) return fallback('额度数据已失效');
+    if (cached && cached.updatedAt > q.updatedAt) return fallback('iCloud 版本较旧');
+    if (!cached || cached.updatedAt < q.updatedAt) writeJSON(PLUS_CACHE_FILE, data);
+    if (downloadFailed) q.stale = true;
+    return q;
+  } catch (e) { return fallback('iCloud 不可用'); }
 }
 
 function renderPlusQuota(parent, d, T, o = {}) {
@@ -1458,9 +1490,9 @@ function renderPlusQuota(parent, d, T, o = {}) {
   const title = column(r, { spacing: 1 });
   const small = { font: F.regular(10), color: T.tertiary, lineLimit: 1, minScale: 0.8 };
   addText(title, 'ChatGPT Plus · Codex', { font: F.semibold(size), color: T.text, lineLimit: 1, minScale: 0.85 });
-  if (!q) {
+  if (!q || !q.updatedAt) {
     r.addSpacer();
-    addText(r, '共享额度待同步 · 查看用量 ↗', small);
+    addText(r, `${(q && q.error) || '共享额度待同步'} · 查看用量 ↗`, small);
     return;
   }
   const sync = (sameDay(q.updatedAt, d.now) ? '' : '昨天 ') + fmtHM(q.updatedAt);

@@ -15,6 +15,7 @@ const path = require('path');
 // 2026-12-25 的教训：Mac 上自带 setTimeout，把「请求发出前就被定时器代码打断」的 bug 掩盖了好几轮。
 // 所以这里把它们全部删掉，脚本一用就会在本地测试里报错；测试框架自己要用的话，用下面捕获的原生引用。
 const nativeSetTimeout = globalThis.setTimeout;
+const nativeClearTimeout = globalThis.clearTimeout;
 const nativeFetch = globalThis.fetch;
 // （queueMicrotask 不在这里删：Mac 上 Node 的网络库内部要用它，改由静态扫描禁止脚本使用）
 for (const k of ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'fetch', 'XMLHttpRequest', 'WebSocket', 'window', 'document']) {
@@ -40,8 +41,8 @@ function httpsGetText(url, redirects = 4) {
 // Scriptable 的定时器（文档：schedule(间隔, 是否重复, 回调) 返回 Timer 对象，不是 Promise）
 globalThis.Timer = class Timer {
   constructor() { this.timeInterval = 0; this.repeats = false; }
-  invalidate() { this._t && clearTimeout(this._t); }
-  schedule(cb) { this._t = nativeSetTimeout(cb, this.timeInterval * 1000); return this; }
+  invalidate() { this._t && nativeClearTimeout(this._t); }
+  schedule(cb) { this._t = nativeSetTimeout(cb, this.timeInterval); return this; }
   static schedule(interval, repeats, cb) { const t = new Timer(); t.timeInterval = interval; t.repeats = repeats; return t.schedule(cb); }
 };
 
